@@ -326,18 +326,19 @@ char finddelimiter(char *sheetheader, int *count){
    int length = strlen(sheetheader), tmplen=0, tmpcount=0, dcount=0, i, skip = 0;
    char delim = delimitchars[0];
    for( i=0; i<strlen(delimitchars); i++ ){
-      tmplen = length;
+      tmplen = 0;
       tmpcount = 0;
-      while(tmplen>-1) {  
-         tmplen--;  
+      while( (tmplen < length) && (sheetheader[tmplen] !='\n') ) {  
          /* format information arent considered */
-         if( curly[1] == sheetheader[tmplen] ) skip = 1;
+         if( curly[0] == sheetheader[tmplen] ) skip = 1;
          if( skip == 1 ) {
-            if( curly[0] == sheetheader[tmplen] ) skip = 0;
+            if( curly[1] == sheetheader[tmplen] ) skip = 0;
+            tmplen++;  
             continue;
          }
 
          if( sheetheader[tmplen] == delimitchars[i] ) tmpcount++; 
+         tmplen++;  
       }
       if(dcount < tmpcount){
          dcount = tmpcount;
@@ -412,23 +413,22 @@ void findcolumformat(char *sheetheader){
    }
 }
 
-int validOffset( FILE *stream, long tmpPos){
-   char ch[1];
-   long actual = tmpPos;
+char findNLC( FILE *stream, int tmpPos){
+   char ch[1],count=0;
    fseek(stream, tmpPos, SEEK_SET);
    fread(ch,sizeof(char),1,stream);
-   while(isprint( ch[0]) && (tmpPos-1) > 0 ){
-    fseek(stream, --tmpPos, SEEK_SET);
+   while(iscntrl( ch[0]) ){
+    fseek(stream, ++tmpPos, SEEK_SET);
     fread(ch,sizeof(char),1,stream);
+    count++;
    }
-   tmpPos++;
-   return (actual == tmpPos ? TRUE: FALSE);
+   return count;
 }
 
 int validatecsvfile(char* filename){
    long curPos = 0L;
    char *ptr, *pencil, tmp[MAXROWCHARS+1], temp[25] ;
-   int i = 0,j=0, length, dcount[3], chcount[3], wdth=0, overflo=FALSE /*, invRow = FALSE*/, invOff = FALSE;
+   int i = 0,j=0,k=0, length, dcount[3], chcount[3], wdth=0, overflo=FALSE /*, invRow = FALSE*/;
    FILE *stream;
 
    if( memleft < 2 * 1024 ) {
@@ -447,27 +447,40 @@ int validatecsvfile(char* filename){
    ptr = strchr(pencil, '\n');
 
    // Identify the column alignment for the first 3 rows
-   delimiter = finddelimiter(ptr, &dcount[i]);
+   delimiter = finddelimiter(pencil, &dcount[i]);
+   nlc = findNLC(stream, (int)(ptr - pencil) );
 
    // Header & 2 rows sanity check
    while (ptr != NULL && i < 3) {
       length = ptr - pencil;
-      curPos += length + 2;
-      if(!validOffset(stream, curPos)) invOff = TRUE;
+      curPos += length + nlc;
       chcount[i] = length;
       dcount[i] = 0;
-      wdth=0;
-      j=0;
+      wdth = 0;
+      k = j = 0;
       while(j<length) {
+         // skip field without quotes
+         while( j < length && pencil[j] != quot && pencil[j] != delimiter && pencil[j] != '\n' ) j++;
+
+         // just surf the quoted field
+         if(j < length && pencil[j] == quot) {
+            j++;
+            while( j < length && pencil[j] != quot ) j++; 
+            j++;
+            while( j < length && pencil[j] != delimiter && pencil[j] != '\n' ) j++;
+         }
+
+         // Calculate width
          if(pencil[j] == delimiter ) {
             dcount[i]++; 
+            wdth = j - k;
             if(wdth > MAXCOLWIDTH) overflo = TRUE;
-            wdth=0; 
          }
-         else wdth++;
          j++;
+         k = j;
       }
 
+      wdth = j - k;
       if(wdth > MAXCOLWIDTH) overflo = TRUE;
       //if(length < MINROWCHARS) invRow = TRUE;
 
@@ -480,7 +493,6 @@ int validatecsvfile(char* filename){
    // Large text
    if(overflo) return -2; // Indicates data that are huge for TCALC
    //if(invRow)  return -1; // Indicates low data for TCALC
-   if(invOff)  return 0; // Indicates invalid line endings
 
    // Validate column alignment
    if(dcount[0] == dcount[1] ) return 1; // header matches first record
@@ -604,6 +616,14 @@ void loadcsvfile(char* fileName, int prevNext /*-1 is prev, +1 is next, 0 curr*/
    char record[MAXROWCHARS] = "";
    char* doc = NULL;
 
+   // convert if required based on nlc
+   if(nlc == 1) {
+      writet(1, 25, WHITE, MSGCONVERTING);
+      convertNLC(fileName);
+      writet(1, 25, WHITE, MSGLOADING);
+      nlc = 2;
+   }
+
    if(totalSize > 3 * 1024 /* 3KB */ )
       doc = readPartial(fileName, prevNext, record, &nxtOffset );
    else
@@ -614,8 +634,6 @@ void loadcsvfile(char* fileName, int prevNext /*-1 is prev, +1 is next, 0 curr*/
 
    tempMem = memleft ;
    if(prevNext == 0 && record != NULL && strlen(record) > 0 ){
-      // Identify the delimiter from the sheet header
-      delimiter = finddelimiter(record, &delimCount);
       findcolumformat(record);
       //logmsg( "column count : %d, header: %s\n", delimCount+1, record);
 
@@ -630,6 +648,7 @@ void loadcsvfile(char* fileName, int prevNext /*-1 is prev, +1 is next, 0 curr*/
       if(prevPtr[0]=='\n')prevPtr++;
       ptr = strchr(prevPtr, '\n');
       if(!ptr) {
+         trimJunk(prevPtr);
          strcpy(record, prevPtr );
          len = strlen(prevPtr);
          record[len] = 0;
@@ -671,11 +690,13 @@ void borrowLine(int direction) {
        lineAtPos(stream, offset - 3, totalSZ, line, &prevPos,&offset );// Adjustment
        di.offsets[di.curPage] = prevPos;
 	   di.offsets[di.curPage+1] = di.offsets[di.curPage+1] == 0 ? totalSZ : di.offsets[di.curPage+1];
+	   //saveRequired = TRUE;
 	   //logmsg( "di.totalSize:%ld, di.curPage:%d, line pos:%ld, line end pos:%ld \n", (long)totalSZ, di.curPage, (long)prevPos, (long)offset );
      } else if(direction > 0) {
        // Indicates DELETE
        lineAtPos(stream, offset + 3, totalSZ, line, &prevPos,&offset );// Adjustment
        di.offsets[di.curPage] = offset;
+       saveRequired = TRUE;
 
        ro = currow; col = curcol;
        loadcsvalue(line, lastrow);
@@ -683,25 +704,18 @@ void borrowLine(int direction) {
      }
      fclose(stream);
    }
-
-   saveRequired = TRUE;
 }
 
 
 void savepage()
 {
    char *bookPtr,headerStr[MAXROWCHARS]="",tmp[15]="tctmp.tmp";
-   int page;
    long newOffset, prevPos, offset;
-   page = di.curPage;
 
    writet(1, 25, WHITE, MSGSAVING);
    savecsvfile(tmp, /*out*/headerStr);
    //logmsg("Header is %s\n", headerStr);
-   writePartial(di.fileName, tmp , di.offsets[page-1], di.offsets[page], headerStr, &newOffset );
-
-   di.offsets[page] = newOffset;
-   di.totalSize = filesize(di.fileName);
+   writePartial(di.fileName, tmp , headerStr );
 
    if(columnChanged) {
     if(colDeleted > -1)	colDeleted = -1;
@@ -779,6 +793,7 @@ void savecsvfile(char* fileName, char *headerCopy)
    if(headerCopy != NULL) strcpy(headerCopy, record);
 
    #if HEADERROW == 1 
+   if(!isMulti) fwrite(record, strlen(record), 1, stream);// not Multi-paged
    st = 0;// Data row starts from Row 0
    #else
    fwrite(record, strlen(record), 1, stream);// First page or not Multi-paged
@@ -902,6 +917,7 @@ int* getSortedLines(char* fileName, int col, int dir, int* typ, int* itemCount, 
 
          if(!ptr){
           if( length > MINROWCHARS ) {
+           trimJunk(tmp);
            tmpLen = strlen(tmp);
 
            newPos = prevPos + tmpLen;
@@ -919,8 +935,8 @@ int* getSortedLines(char* fileName, int col, int dir, int* typ, int* itemCount, 
          } else {
           while(ptr && (ptr - pencil) > 0 && (pencil - ptrSt < length) )
           {
-           lineSizes[totalLines + linesFound] = (ptr - pencil + 2);
-           tmpPos += (ptr - pencil + 2);
+           lineSizes[totalLines + linesFound] = (ptr - pencil + nlc);
+           tmpPos += (ptr - pencil + nlc);
            ptr++;
            pencil = ptr;
            ptr = strchr(ptr, '\n');
@@ -1089,7 +1105,7 @@ void sortByField(char *fileName, int col) {
 
    // 2.get the sort order
    lnWdths = (int*)malloc((max+1)*sizeof(int));
-   locations = getSortedLines(fileName, col, ASC, &typ, &sz , lnWdths);
+   locations = getSortedLines(duplFile, col, ASC, &typ, &sz , lnWdths);
    if( sz < max ) {
        lnWdths = (int*)realloc(lnWdths, (sz + 1)*sizeof(int));
    }

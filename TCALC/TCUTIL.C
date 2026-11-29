@@ -702,7 +702,8 @@ char* trimChars(char *buff, char *chars){
   // start forward
   length = strlen(buff);
   i = 0;
-  while( i<length && strchr(rem, buff[i])) { i++;length--;  }
+  while( i<length && strchr(rem, buff[i])) i++;
+  length -= i;
   movmem(&buff[i], &buff[0], length+1 );
 
   return buff;
@@ -763,6 +764,7 @@ void initvars(void)
 /* Initializes various global variables */
 {
  leftcol = toprow = curcol = currow = lastcol = lastrow = 0;
+ attop = 1;atbottom = 0;
  setmem(colwidth, sizeof(colwidth), DEFAULTWIDTH);
  setmem(cell, sizeof(cell), 0);
  setmem(format, sizeof(format), DEFAULTFORMAT);

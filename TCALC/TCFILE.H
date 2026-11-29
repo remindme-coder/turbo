@@ -7,5 +7,6 @@ void lineAtPos(FILE *stream,long apprxPos, long totalSize, char* line, long* sta
 int isPagePresent(int prevNext);
 char* readEntire(char* fileName, char* line);
 char* readPartial(char* fileName, int prevNext, char* line, long* nxtOffset  );
-char* readPartialOffset(char* fileName , int prevNext, long offset, long* nxtOffset);
-void writePartial(char* fileName,char* data ,long offset, long nxtOffset, char* line, long* newOffset /*New next offset*/);
+char* readPartialOffset(char* fileName , int prevNext, long* nxtOffset);
+void writePartial(char* fileName,char* data , char* line);
+void convertNLC();

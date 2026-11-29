@@ -10,6 +10,7 @@
 #include "tcfile.h"
 #include "tcalc.h"
 #include <dos.h>
+#include <io.h>
 #include <math.h>
 
 char debugLog[100];
@@ -95,7 +96,7 @@ void lineAtPos(FILE *stream,long apprxPos, long totalSize, char* line, long* sta
 {
    char tmp[MAXROWCHARS+1], ch[1], *ptr, *ptr2, *occur1, *occur2;
    int i,exact,left=0,right=0, lastI, range,pass, iter=0;
-   long orig, tmpPos, beginPos,wall;
+   long orig, tmpPos, beginPos,wall = 0;
    
    blankOut(tmp, MAXROWCHARS);
 
@@ -129,7 +130,7 @@ void lineAtPos(FILE *stream,long apprxPos, long totalSize, char* line, long* sta
 
       // surf and reach last line
       while(ptr && (ptr - ptr2) > 0 && (apprxPos - tmpPos > 3) ){
-         i = ptr - ptr2 + 2;
+         i = ptr - ptr2 + nlc;
          tmpPos += i;
          ptr++;
          ptr2 = ptr;
@@ -141,19 +142,24 @@ void lineAtPos(FILE *stream,long apprxPos, long totalSize, char* line, long* sta
       movmem(ptr2,&tmp[0], i-2 );
       tmp[i-2] = 0;
    } else {
-      range = 10;
+      range = MINROWCHARS;
       
       do{
          occur1 = occur2 = NULL;
          pass = 0;
          exact = range/2;
          if(left == 0 && right == 0)   tmpPos = apprxPos - exact - 1;
+         if(tmpPos <= 0 ) tmpPos = 0;
+         else if( tmpPos >= totalSize ) tmpPos = totalSize;
+         if( tmpPos == 0 && left ) 		{ left = 0; right = 1; wall = tmpPos;}
+         else if(tmpPos == totalSize && right) 	{ left = 1; right = 0; wall = tmpPos;}
 
          fseek(stream, tmpPos, SEEK_SET);
          fread(tmp,sizeof(char),range,stream);
          tmp[range] = 0;
          
          //logmsg("L:%d, R: %d, Text at pos:%ld is %s\n",left,right,tmpPos, tmp);
+
          occur1 = strchr(tmp, '\n');
          iter++;
 
@@ -172,8 +178,8 @@ void lineAtPos(FILE *stream,long apprxPos, long totalSize, char* line, long* sta
                i--;
             }
             
-            if(i>=0) {
-               tmpPos += (occur1 - &tmp[0]) + 2;// beginning of line
+            if(i>0) {
+               tmpPos += (occur1 - &tmp[0]) + nlc;// beginning of line
                i = occur2-occur1;
                movmem(occur1,&tmp[0], i);
                tmp[i] = 0;
@@ -189,7 +195,8 @@ void lineAtPos(FILE *stream,long apprxPos, long totalSize, char* line, long* sta
          else if(occur1) {
             i = occur1 - &tmp[0];
 
-            if( exact <= i ){
+            if(i == 0) { } // if new line is beginning, skip
+            else if( exact <= i ){
                // clearly we are at the traling end of the line
                left = 1;
                wall = tmpPos + i;
@@ -197,12 +204,14 @@ void lineAtPos(FILE *stream,long apprxPos, long totalSize, char* line, long* sta
             else if( exact > i ){
                // clearly we are at the beginning of the line
                right = 1;
-               tmpPos += occur1 - &tmp[0] + 2;// beginning of line
+               tmpPos += i + nlc;// beginning of line
                wall = tmpPos;
             }
          }
          
-         range *= 2;
+         if(!wall) range *= 2;
+         else range += MINROWCHARS;
+
          if(left) tmpPos = wall - range + 1; //include new line char too
       } while( iter < 50 );
 
@@ -218,7 +227,7 @@ void lineAtPos(FILE *stream,long apprxPos, long totalSize, char* line, long* sta
    // Find the next line position
    i = strlen(tmp);
    *startPos = tmpPos; // start of line position
-   *endPos = tmpPos + i + 2; // end of line position
+   *endPos = tmpPos + i + nlc; // end of line position
 }
 
 int isFirstPage() {
@@ -283,23 +292,25 @@ int isNewLn(char k){
    return (iscntrl(k) && (k == '\r'||k == '\n')) ? 1 : 0;
 }
 
-char* readPartialOffset(char* fileName , int prevNext, long offset, long* nxtOffset){
+
+char* readPartialOffset(char* fileName , int prevNext, long* nxtOffset){
    int i;
    char *header;
-   strcpy( di.fileName , fileName);
-   di.curPage = 1;         // Used
-   for(i=0; i< 12; i++) di.offsets[i] = 0; // clearing...
-   di.offsets[1] = offset;
+   if(strcmp(di.fileName, fileName) != 0) {
+      strcpy( di.fileName , fileName);
+      di.curPage = 1;         // Used
+      for(i=0; i< 12; i++) di.offsets[i] = 0; // clearing...
+   }
 
    return readPartial(fileName , prevNext, header , nxtOffset);
 }
 
 char* readPartial(char* fileName , int prevNext /*-1 is prev, +1 is next, 0 curr*/, char *header, long* nxtOffset){
-   long curPos, prevPos, offsetA=0, offsetB=0, totalSize = filesize(fileName), partialSize = 0  ;
+   long curPos, tmpPos, prevPos, offsetA=0, offsetB=0, totalSize = filesize(fileName), partialSize = 0  ;
    FILE *stream;
    char *pencil,*endPtr, tmp[MAXROWCHARS+1], lastLine[MAXROWCHARS], *lastPtr, first10[11];
-   float tmpCalc,xtraCh = 0; // ranges 0.0 ... 1.0 
-   int lines = 0, remCount, readSize, i, xtraData, pageNo =0, dataSZ, allocSZ = 0;
+   float tmpCalc,xtraCh; // ranges 0.0 ... 1.0 
+   int lines = 0, readSize, i, xtraData, pageNo =0, dataSZ, allocSZ = 0;
    char *lineMsg="line at %d : %s\n" ;
 
    if((di.curPage <= 1 && prevNext == -1) || ((totalSize - di.offsets[di.curPage] < 3 /* Adjustment */ ) && prevNext == 1) ) 
@@ -359,34 +370,39 @@ char* readPartial(char* fileName , int prevNext /*-1 is prev, +1 is next, 0 curr
    
    
    if((curPos - prevPos) >= readSize) {
-      dataSZ = readSize;
+      allocSZ = readSize;
    } else {
-      dataSZ = (curPos - prevPos);
+      allocSZ = (curPos - prevPos);
    }
    
 
    // 1. count the number of lines fetched first time
-   book[dataSZ] = 0;
+   book[allocSZ] = 0;
    pencil = &book[0];
    lines = 0;
    memcpy(first10,book,10);
    first10[10]=0;
-   
-   while( pencil && (isprint(pencil[0])||isNewLn(pencil[0])) ){
-      while(isNewLn(pencil[0])) pencil++;
-      while(isprint(pencil[0]) ) pencil++;
-      
+   tmpPos = offsetA;
+   dataSZ = 0;
+
+   while( pencil && lines < MAXROWS ){
+      lastPtr = pencil;
+      pencil = strchr(pencil, '\n');
+
       if(pencil ) {
-         if(isNewLn(pencil[0])) {
-            lines++;
-            lastPtr = pencil;
-         }
+         tmpPos += (pencil - lastPtr) + nlc;
+         dataSZ += (pencil - lastPtr) + 1;
+         lines++;
+         pencil++;
+      } else {
+         trimJunk(lastPtr);
+         tmpPos += strlen(lastPtr);
+         dataSZ += strlen(lastPtr);
       }
    }
 
    // 2. Load all MAXROWS
    if(lines < MAXROWS  && curPos < totalSize) {
-      allocSZ = dataSZ;
       i = lines;
 
       // a. Identify the additional allocations required
@@ -404,18 +420,18 @@ char* readPartial(char* fileName , int prevNext /*-1 is prev, +1 is next, 0 curr
          }
          
          // continuing... read from where we left
-         if(isNewLn(tmp[0])) i++;
          pencil = &tmp[0];
+         if(isNewLn(tmp[0])) {
+            i++;
+            pencil++;
+         }
 
-         while(pencil && (isprint(pencil[0])||isNewLn(pencil[0])) ){
-            while(isNewLn(pencil[0])) pencil++;
-            while(isprint(pencil[0]) ) pencil++;
+         while(pencil ){
+            pencil = strchr(pencil, '\n');
             
             if(pencil ) {
-               if(isNewLn(pencil[0])) {
-                  i++;
-                  lastPtr = pencil;
-               }
+               i++;
+               pencil++;
             }
          }
       }
@@ -429,96 +445,39 @@ char* readPartial(char* fileName , int prevNext /*-1 is prev, +1 is next, 0 curr
       lines = 0;
       book[allocSZ] = 0;
       pencil = &book[0];
+      tmpPos = offsetA;
+      dataSZ = 0;
 
-      while(pencil && (isprint(pencil[0])||isNewLn(pencil[0])) ){
-         while(isNewLn(pencil[0])) pencil++;
-         while(isprint(pencil[0]) ) pencil++;
-         
+      while(pencil && lines < MAXROWS ){
+         lastPtr = pencil;
+         pencil = strchr(pencil, '\n');
+
          if(pencil ) {
-            if(isNewLn(pencil[0])) {
-               lines++;
-               lastPtr = pencil;
+            tmpPos += (pencil - lastPtr) + nlc;
+            dataSZ += (pencil - lastPtr) + 1;
+            lines++;
+            pencil++;
 
-               if(lines<4){
-                  memcpy(lastLine, pencil-11, 10) ;lastLine[10]=0;
-                  logmsg(lineMsg, lines,lastLine);
-               }
+            if(lines<4){
+               memcpy(lastLine, pencil-11, 10) ;lastLine[10]=0;
+               logmsg(lineMsg, lines,lastLine);
             }
+         } else {
+            trimJunk(lastPtr);
+            tmpPos += strlen(lastPtr);
+            dataSZ += strlen(lastPtr);
          }
       }
    }
 
+   if(!pencil) pencil = lastPtr;
    //logmsg("last pencil :%s\n", pencil);
-   dataSZ = pencil - &book[0];
-   remCount = 0;//Unnecessary lines
-   xtraData = pencil - lastPtr;
-
-   pencil = lastPtr ; // Last char of the book
-   endPtr = lastPtr;
-   if(curPos-offsetA > dataSZ) xtraCh = (float)(curPos-offsetA-dataSZ)/(float)MAXROWS;
-   else if(curPos == totalSize) xtraCh = 1; // default xtra char
+   //xtraData = pencil - lastPtr;
+   offsetB = curPos = tmpPos;
 
    //logmsg("lines: %d, with data %d, max %d, Pos:%ld, book:%d chars\n", lines, dataSZ, allocSZ, curPos, strlen(book));
    //logmsg("Differences Pos:%d, Data:%d, xtraCh:%1.1f, xtraData:%d \n",  (int)(curPos-offsetA), dataSZ, (float)xtraCh, (int)xtraData);
 
-   // 3. Reverse truncate lines added extra
-   if(curPos < totalSize || lines > MAXROWS){
-      i = 0;
-      while(pencil && lines > MAXROWS && i < 50){
-         while(isNewLn(pencil[0])) pencil--;
-         while(isprint(pencil[0])) pencil--;
-         if(isNewLn(pencil[0])) {
-            lines--; 
-            remCount++; 
-            lastPtr = pencil;
-            if(lines<=103){
-               memcpy(lastLine, pencil-10, 10) ;lastLine[10]=0;
-               logmsg(lineMsg, lines,lastLine);
-            }
-         }
-         
-         i++;
-      }
-
-      // Calculate the length added by xtra lines
-      tmpCalc = (float)remCount * (float)xtraCh;
-
-      if(curPos >= totalSize){
-         // No need to worry about extra spaces
-         trim(lastPtr);
-         xtraData = strlen(lastPtr) + (int)ceil(tmpCalc);
-         curPos = totalSize;
-      } else {
-         xtraData += (int)(endPtr - lastPtr) + (int)ceil(tmpCalc);
-      }
-
-      //logmsg("lastPtr - endPtr : %d, xtraData : %d,curPos:%ld \n", (int)(endPtr - lastPtr), (int)xtraData, (long)curPos);
-      lineAtPos(stream, curPos - xtraData -3, totalSize, lastLine, &prevPos, &offsetB); // Adjustment : 3 char b4 for eol
-      curPos = offsetB;
-   } else {
-      lineAtPos(stream, totalSize - 3, totalSize, lastLine, &prevPos, &offsetB); // Adjustment : 3 char b4 for eol
-      curPos = offsetB;
-
-      // Reverse truncate lines added extra
-      i = 0;
-      while(pencil && i < 50){
-         while(isNewLn(pencil[0])) pencil--;
-         while(isprint(pencil[0])) pencil--;
-         if(strstr(pencil,lastLine)){
-            endPtr = strstr(pencil,lastLine);
-            endPtr += strlen(lastLine);
-            endPtr[0] = 0;
-            break;
-         }
-         else if(isNewLn(pencil[0])) {
-            lines--; 
-            remCount++; 
-            endPtr = pencil;
-         }
-         i++;
-      }
-   }
-   
    fclose(stream);
 
    // 4. Book keeping
@@ -545,6 +504,8 @@ int truncate(char *tmp, long fromOff, long* curPos ) {
   ptr = strchr(tmp, '\n');
 
   if(!ptr){
+    trimJunk(tmp);
+    length = strlen(tmp);
     newPos = fromOff + length;
     linesFound++;
   } else {
@@ -556,7 +517,7 @@ int truncate(char *tmp, long fromOff, long* curPos ) {
     }
 
     while(ptr && (ptr - pencil) > 0 && (pencil - ptrSt < length) ){
-     tmpPos += ptr - pencil + 2;
+     tmpPos += ptr - pencil + nlc;
      ptr++;
      pencil = ptr;
      ptr = strchr(ptr, '\n');
@@ -617,11 +578,11 @@ void copyStream(long fromOff, FILE *fromStre, long fromMax, FILE *to, int checkS
 }
 
 
-void writePartial(char* fileName,char* dataFile ,long offset, long nxtOffset, char* header, long* newOffset ){
-   long curpos=0L/* Destination Stream */, length, readSize, totalSize  ;
+void writePartial(char* fileName,char* dataFile , char* header ){
+   long curpos=0L/* Destination Stream */, length, readSize, totalSize, nxtOffset, newOffset, offset  ;
    FILE *stream, *duplStream, *modStream;
    char duplFile[15] = "tcdupl.tmp" ;
-   int pageNo;
+   int pageNo, i, k;
 
    // step 1: Save the original to a tmp file
    totalSize = filesize(fileName);
@@ -650,15 +611,18 @@ void writePartial(char* fileName,char* dataFile ,long offset, long nxtOffset, ch
    }
    
    // step 2.2: Append the original data up to the current page( offset )
+   pageNo = di.curPage;
+   offset = di.offsets[pageNo-1];
+   nxtOffset = di.offsets[pageNo];
    if(di.offsets[0] <= offset){
-     pageNo = 0;// 0 is header
-     while( di.offsets[pageNo+1] <= offset ) {
-      copyStream(di.offsets[pageNo], duplStream, di.offsets[pageNo+1], stream, TRUE/* schema check*/ );
-      di.offsets[pageNo] = curpos;
-      pageNo++;
+     i = 0;// 0 is header
+     while( i < (pageNo-1) ) {
+      copyStream(di.offsets[i], duplStream, di.offsets[i+1], stream, TRUE/* schema check*/ );
+      di.offsets[i] = curpos;
+      i++;
       curpos = ftell(stream);
      }
-     di.offsets[pageNo] = curpos;
+     di.offsets[i] = curpos;
    }
 
    // step 3: Append the changed data from the current page( offset - nxtOffset )
@@ -667,7 +631,7 @@ void writePartial(char* fileName,char* dataFile ,long offset, long nxtOffset, ch
    copyStream(0L, modStream, readSize, stream, FALSE/*Actual Changes from APP*/ );
    fclose(modStream);
    curpos = ftell(stream);
-   *newOffset = curpos;
+   newOffset = curpos;
 
    // step 4: Append the rest of the unvisited pages( nxtOffset )
    if(nxtOffset < totalSize){
@@ -676,4 +640,38 @@ void writePartial(char* fileName,char* dataFile ,long offset, long nxtOffset, ch
 
    fclose(duplStream);
    fclose(stream);
+
+   di.offsets[pageNo] = newOffset;
+   di.totalSize = filesize(di.fileName);
+}
+
+void convertNLC(char *fileName) {
+   long totalSize;
+   FILE *stream, *duplStream;
+   char duplFile[15] = "tcdupl.tmp" ;
+   struct ftime dt;
+
+   totalSize = filesize(fileName);
+   if(totalSize <= 0) {
+      logmsg("File :%s, has 0 data\n", fileName);
+      return;
+   }
+
+   stream = fopen(fileName,"r");
+   getftime(fileno(stream), &dt);
+   logmsg("File %s, last modfied on: %u/%u/%u %u:%u:%u\n", fileName, dt.ft_month, dt.ft_day, dt.ft_year+1980, dt.ft_hour, dt.ft_min, dt.ft_tsec * 2);
+   logmsg("Converting file to have carriage return lines.\n");
+
+   duplStream = fopen(duplFile, "w");
+   copyStream(0L, stream, totalSize, duplStream, FALSE );
+   fclose(stream);
+   fclose(duplStream);
+   nlc = 2; // NLC converted.
+
+   totalSize = filesize(duplFile);
+   stream = fopen(fileName,"w");
+   duplStream = fopen(duplFile, "r");
+   copyStream(0L, duplStream, totalSize, stream, FALSE );
+   fclose(stream);
+   fclose(duplStream);
 }

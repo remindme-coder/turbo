@@ -14,11 +14,19 @@ Fixes
 8. Static display of the header row - Closed
 	a. SCREENROW, TOPMARGIN parameters incorporation.
 	b. Bug Fix : Delete/Insert scenarios
-9. Column Menu - In Progress
+9. Column Menu - Closed
 	a. Insert column for multi-paged - Closed
 	b. Delete column for multi-paged - Closed
-	c. Add Sorting - Open
-10. Spreadsheet Menu - Open
+	c. Header mode and Spreadsheet mode smoke tests - Closed
+	d. Add Sorting - Closed
+		i. Add Sort menu option - Closed
+		ii. Add reload method - Closed
+		iii. Add data extraction logic (line by line) - Closed
+		iv. Sorting logic - Closed
+		v. Write the sorted data(line by line) - Closed
+		vi. Integrate Sort menu, with and sort logic and reload.- Closed
+		vii. Make sure the TODOs are removed.- Closed
+10. Spreadsheet Menu - Not Required
 	a. Clear for multi-paged. Put "Are you sure?".
 11. Utility Menu - Open
 	a. Recalc
@@ -26,9 +34,13 @@ Fixes
 		ii. All data based formulas should still be available to use
 	b. Formula Display is not required
 12. Turn off logger to release builds by #ifdef - Open
-13. Append a new line to a CSV in-case if the file ends without it - Open
-14. MINROWCHARS must be incorporated as a standard for row width - Open
-14. SOLID prinicples mapping research - Open
+	a. Remove hard-coded string data
+13. Validation changes - Progress
+	a. New line count(NLC) configuration - Closed
+	b. Append a new line to a CSV in-case if the file ends without it - Open
+	c. MINROWCHARS must be incorporated as a standard for row width - Open
+15. During document loads, the App hangs. R&D - Open
+16. SOLID prinicples mapping research - Open
 
 Issues
 ------------------------------------------------------------------------------------------------------------------------------------------------

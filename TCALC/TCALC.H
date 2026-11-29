@@ -42,6 +42,7 @@
 #define MSGCOLUMNS "Do you want to print in 132 columns?"
 #define MSGPRINT "Enter the file name to print to, or press ENTER to print on the printer."
 #define MSGBORDER "Print the border?"
+#define MSGCONVERTING "Converting..."
 #define MSGLOADING "Loading..."
 #define MSGSAVING "Saving..."
 #define MSGSAVED "The file is saved successfully!"
@@ -307,7 +308,7 @@ extern char changed;
 extern char saveRequired;
 extern char autocalc;
 extern int leftcol, rightcol, toprow, bottomrow, curcol, currow, lastcol,
- lastrow, atbottom, attop;
+ lastrow, atbottom, attop, nlc;
 extern long memleft;
 extern long memgrid;
 extern char stop;

@@ -28,6 +28,7 @@ char far *displayptr;
 long memleft;
 long memgrid = 0;
 unsigned int oldcursor, shortcursor, tallcursor, nocursor = 0x2000;
+char nlc = 2;
 
 void run()
 /* The main program loop */
@@ -100,7 +101,7 @@ void run()
      currow -= (toprow + SCREENROWS - MAXROWS);
      toprow = MAXROWS - SCREENROWS;
     }
-    if(toprow == (MAXROWS - SCREENROWS) && currow == (MAXROWS-1))       atbottom = 1;
+    if(currow == (MAXROWS-1))       atbottom = 1;
     setbottomrow();
     displayscreen(NOUPDATE);
     break;
@@ -129,12 +130,16 @@ void run()
     }
     break;
    case HOMEKEY :
+    attop = 1;
+    atbottom = 0;
     currow = curcol = leftcol = toprow = 0;
     setrightcol();
     setbottomrow();
     displayscreen(NOUPDATE);
     break;
    case ENDKEY :
+    attop = 0;
+    if(currow == (MAXROWS-1))       atbottom = 1;
     rightcol = curcol = lastcol;
     currow = bottomrow = lastrow;
     settoprow();
